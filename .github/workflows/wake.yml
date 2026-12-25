@@ -1,0 +1,47 @@
+name: Falix wake
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      wait_seconds:
+        description: "If verification is required, keep retrying start for this many seconds (recommended manual value: 300). 0 = single pass."
+        required: false
+        default: "0"
+      signal:
+        description: "Falix power signal to use when the server is offline"
+        type: choice
+        options: [start, restart]
+        default: start
+
+permissions:
+  contents: read
+
+concurrency:
+  group: falix-wake
+  cancel-in-progress: false
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out helper
+        uses: actions/checkout@v4
+
+      - name: Probe or wake asteroid-mc via Falix API
+        id: wake
+        env:
+          FALIX_API_KEY: ${{ secrets.FALIX_API_KEY }}
+          FALIX_SERVER_ID: "3638132"
+          FALIX_STATUS_HOST: "eu17-free.falixserver.net"
+          FALIX_STATUS_PORT: "28219"
+          FALIX_MC_PROTOCOL: "763"
+          FALIX_WAKE_SIGNAL: "${{ github.event.inputs.signal || 'start' }}"
+          FALIX_WAIT_SECONDS: "${{ github.event.inputs.wait_seconds || '0' }}"
+        run: python3 wake.py --signal "$FALIX_WAKE_SIGNAL" --wait-seconds "$FALIX_WAIT_SECONDS"
+
+      - name: Result
+        if: always()
+        run: 'echo "Falix wake outcome: ${{ steps.wake.outputs.outcome }}"'
