@@ -216,6 +216,22 @@ def get_queue_status():
     return parsed.get("data", {})
 
 
+def send_keepalive(command: str) -> bool:
+    """Send one harmless single-line console command. Only call while the server is running."""
+    if not command or "\n" in command or "\r" in command:
+        log("KEEPALIVE_SKIPPED: empty or multi-line command")
+        return False
+    idem = "falix-keepalive-" + uuid.uuid4().hex
+    status, _hdrs, parsed = api_request("POST", f"/servers/{SERVER_ID}/commands", {"command": command}, idempotency_key=idem)
+    if status == 202:
+        accepted = (parsed.get("data") or {}).get("accepted")
+        log(f"KEEPALIVE_SENT: command={command!r} accepted={accepted}")
+        return True
+    code, message, _url = error_info(parsed)
+    log(f"KEEPALIVE_NOT_SENT: HTTP {status} {code}: {message}")
+    return False
+
+
 def describe(data: dict, queue: dict) -> str:
     resources = data.get("resources") or {}
     mem_bytes = resources.get("memory")
@@ -270,6 +286,7 @@ def main() -> int:
     parser.add_argument("--signal", default=os.getenv("FALIX_WAKE_SIGNAL", "start"), choices=["start", "restart"])
     parser.add_argument("--wait-seconds", type=int, default=int(os.getenv("FALIX_WAIT_SECONDS", "0")), help="After accepted/verification, poll or retry for this many seconds (0 = one pass)")
     parser.add_argument("--dry-run", action="store_true", help="Read status only; never send a power signal")
+    parser.add_argument("--keepalive-command", default=os.getenv("FALIX_KEEPALIVE_COMMAND", ""), help="Harmless console command sent when running with 0 players (e.g. list)")
     args = parser.parse_args()
     wait_seconds = max(0, args.wait_seconds)
 
@@ -291,6 +308,15 @@ def main() -> int:
             version = (mc.get("version") or {}).get("name")
             players = mc.get("players") or {}
             log(f"AWAKE: no action needed. Minecraft {version}; players={players.get('online', '?')}/{players.get('max', '?')}")
+            if args.keepalive_command:
+                try:
+                    online = int(players.get("online", 0) or 0)
+                except (TypeError, ValueError):
+                    online = 0
+                if online == 0:
+                    send_keepalive(args.keepalive_command)
+                else:
+                    log("KEEPALIVE_SKIPPED: players are online; no need for console keepalive")
             set_outcome("already_awake")
             write_summary(f"## OK - Already awake, no action needed\n\n- Minecraft: **{version}**\n- Players: **{players.get('online', 0)}/{players.get('max', 0)}**\n- Time (UTC): {utcnow()}")
             return 0
